@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Báo cáo quy trình phát triển TaskFlow</title>
+<style>
+  :root {
+    --bg: #f6f7fb; --panel: #ffffff; --text: #1d2433; --muted: #5d6679; --line: #e3e7ef;
+    --accent: #4f46e5; --accent-soft: #eef0ff; --ok: #15803d; --ok-soft: #e8f6ee;
+    --warn: #b45309; --warn-soft: #fdf3e3; --bad: #b91c1c; --bad-soft: #fdecec;
+    --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.05), 0 4px 16px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f131c; --panel: #171c28; --text: #e6e9f0; --muted: #9aa3b5; --line: #273044;
+      --accent: #8b85ff; --accent-soft: #23264a; --ok: #4ade80; --ok-soft: #15291f;
+      --warn: #fbbf24; --warn-soft: #2e2512; --bad: #f87171; --bad-soft: #321a1d;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--bg); color: var(--text); }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--accent-soft); padding: 1px 6px; border-radius: 6px; }
+  a { color: var(--accent); text-decoration: none; }
+  .layout { display: grid; grid-template-columns: 240px 1fr; max-width: 1240px; margin: 0 auto; gap: 32px; padding: 32px 24px 80px; }
+  nav { position: sticky; top: 24px; align-self: start; }
+  nav .brand { font-weight: 700; font-size: 17px; margin-bottom: 4px; }
+  nav .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  nav ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  nav li { counter-increment: s; }
+  nav li a { display: block; padding: 7px 10px; border-radius: 8px; color: var(--muted); font-size: 14px; }
+  nav li a::before { content: counter(s) ". "; opacity: .6; }
+  nav li a:hover { background: var(--panel); color: var(--text); }
+  main { min-width: 0; }
+  header.hero { background: linear-gradient(135deg, var(--accent), #7c3aed); color: #fff; border-radius: 16px; padding: 32px; margin-bottom: 28px; }
+  header.hero h1 { margin: 0 0 8px; font-size: 28px; line-height: 1.25; }
+  header.hero p { margin: 0; opacity: .92; max-width: 760px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .meta span { background: rgba(255,255,255,.16); padding: 4px 10px; border-radius: 999px; font-size: 13px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 26px 28px; margin-bottom: 22px; scroll-margin-top: 20px; }
+  section h2 { margin: 0 0 6px; font-size: 21px; }
+  section > .lead { color: var(--muted); margin: 0 0 18px; }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  .grid { display: grid; gap: 14px; }
+  .g4 { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .g3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .g2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 26px; line-height: 1.2; }
+  .stat small { color: var(--muted); }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .card h4 { margin: 0 0 6px; font-size: 15px; }
+  .card p, .card ul { margin: 0; color: var(--muted); font-size: 14px; }
+  .card ul { padding-left: 18px; }
+  .callout { border-radius: 10px; padding: 14px 16px; margin: 14px 0; border-left: 4px solid; }
+  .callout.warn { background: var(--warn-soft); border-color: var(--warn); }
+  .callout.ok { background: var(--ok-soft); border-color: var(--ok); }
+  .callout.info { background: var(--accent-soft); border-color: var(--accent); }
+  .callout strong { display: block; margin-bottom: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); }
+  .b-bad { background: var(--bad-soft); color: var(--bad); }
+  .b-acc { background: var(--accent-soft); color: var(--accent); }
+  .timeline { position: relative; margin: 8px 0 0; padding-left: 26px; }
+  .timeline::before { content: ""; position: absolute; left: 8px; top: 6px; bottom: 6px; width: 2px; background: var(--line); }
+  .step { position: relative; padding: 0 0 22px; }
+  .step::before { content: ""; position: absolute; left: -23px; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .step h4 { margin: 0 0 4px; font-size: 15px; }
+  .step p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+  .step ul { margin: 0; padding-left: 18px; font-size: 14px; }
+  .bar { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .row { display: flex; justify-content: space-between; font-size: 14px; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; margin-top: 30px; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; }
+    nav ol { display: flex; flex-wrap: wrap; gap: 4px; }
+    .g4 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .g3, .g2 { grid-template-columns: 1fr; }
+  }
+  @media print { nav { display: none; } .layout { grid-template-columns: 1fr; } section { break-inside: avoid; box-shadow: none; } }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav aria-label="Mục lục">
+    <div class="brand">TaskFlow</div>
+    <div class="sub">Báo cáo quy trình phát triển</div>
+    <ol>
+      <li><a href="#tong-quan">Tổng quan</a></li>
+      <li><a href="#skills">Skill đã dùng</a></li>
+      <li><a href="#cong-cu">Công cụ thực tế</a></li>
+      <li><a href="#quy-trinh">Quy trình từng bước</a></li>
+      <li><a href="#van-de">Vấn đề và cách xử lý</a></li>
+      <li><a href="#kiem-thu">Kiểm thử</a></li>
+      <li><a href="#kien-truc">Kiến trúc</a></li>
+      <li><a href="#han-che">Hạn chế và đề xuất</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>Báo cáo quy trình phát triển TaskFlow</h1>
+      <p>Cách Droid xây dựng ứng dụng Kanban TaskFlow từ đặc tả đến bản chạy được: các bước đã làm, công cụ đã dùng, những lỗi gặp phải và cách kiểm chứng.</p>
+      <div class="meta">
+        <span>Ngày: 11/12/2026</span>
+        <span>Thư mục: /Users/SPT/IdeaProjects/taskflow</span>
+        <span>Phạm vi: MVP, trừ đính kèm tệp</span>
+      </div>
+    </header>
+
+    <section id="tong-quan">
+      <h2>1. Tổng quan</h2>
+      <p class="lead">Kết quả cuối cùng và các con số chính.</p>
+      <div class="grid g4">
+        <div class="stat"><b>49/49</b><small>Test API (Jest + Supertest) pass</small></div>
+        <div class="stat"><b>5/5</b><small>Test E2E (Playwright) pass</small></div>
+        <div class="stat"><b>~7.100</b><small>Dòng mã (TS, TSX, Prisma, SQL, CSS)</small></div>
+        <div class="stat"><b>78</b><small>File mã nguồn và test</small></div>
+      </div>
+      <h3>Phân bổ mã nguồn</h3>
+      <div class="grid g2">
+        <div>
+          <div class="row"><span>Web: <code>apps/web/src</code></span><span>3.640 dòng</span></div><div class="bar"><i style="width:100%"></i></div>
+          <div class="row" style="margin-top:10px"><span>API: <code>apps/api/src</code></span><span>2.183 dòng</span></div><div class="bar"><i style="width:60%"></i></div>
+          <div class="row" style="margin-top:10px"><span>Test API: <code>apps/api/test</code></span><span>687 dòng</span></div><div class="bar"><i style="width:19%"></i></div>
+        </div>
+        <div>
+          <div class="row"><span>Prisma schema + migration</span><span>427 dòng</span></div><div class="bar"><i style="width:12%"></i></div>
+          <div class="row" style="margin-top:10px"><span>Test E2E: <code>apps/web/e2e</code></span><span>200 dòng</span></div><div class="bar"><i style="width:6%"></i></div>
+        </div>
+      </div>
+      <div class="callout ok"><strong>Trạng thái</strong>Backend, frontend, test, README và script dữ liệu demo đã xong. Server dev đã tắt theo yêu cầu; Postgres và Redis (Homebrew) vẫn chạy.</div>
+    </section>
+
+    <section id="skills">
+      <h2>2. Skill đã dùng</h2>
+      <p class="lead">Trả lời thẳng câu hỏi: trong phiên này tôi đã dùng những skill nào.</p>
+      <div class="callout warn">
+        <strong>Không có skill nào được kích hoạt trong phiên này.</strong>
+        Môi trường có sẵn nhiều skill (chạy qua công cụ <code>Skill</code>), nhưng tôi không gọi skill nào. Toàn bộ dự án được làm bằng các công cụ cơ bản: đọc/ghi file, tìm kiếm mã, chạy lệnh shell và điều phối bằng Script. Tôi ghi rõ điều này để báo cáo không phóng đại.
+      </div>
+      <h3>Các skill có sẵn liên quan và lẽ ra có thể giúp gì</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Skill</th><th>Trạng thái</th><th>Có thể giúp ở đâu</th><th>Thay thế đã dùng</th></tr></thead>
+        <tbody>
+          <tr><td><code>agent-browser</code></td><td><span class="badge b-warn">Không dùng</span></td><td>Mở trình duyệt, bấm thử giao diện, chụp màn hình để rà UI bằng mắt.</td><td>Viết test Playwright chạy trên Chrome thật ở 3 kích thước màn hình.</td></tr>
+          <tr><td><code>review</code></td><td><span class="badge b-warn">Không dùng</span></td><td>Rà toàn bộ thay đổi để tìm bug trước khi bàn giao.</td><td>Tự đối chiếu code khi sửa lỗi; test tự động bắt lỗi phân quyền và audit.</td></tr>
+          <tr><td><code>security-review</code></td><td><span class="badge b-warn">Không dùng</span></td><td>Rà theo STRIDE / OWASP: auth, cookie, phân quyền, XSS.</td><td>Thiết kế bảo mật thủ công (xem mục 7) và test phân quyền.</td></tr>
+          <tr><td><code>simplify</code></td><td><span class="badge b-warn">Không dùng</span></td><td>Tìm chỗ trùng lặp, đơn giản hóa mã sau khi xong tính năng.</td><td>Chưa làm bước dọn dẹp riêng.</td></tr>
+          <tr><td><code>no-mistakes</code>, <code>fix-pull-request</code></td><td><span class="badge b-acc">Không áp dụng</span></td><td>Pipeline push, PR, CI.</td><td>Bạn yêu cầu không khởi tạo GitHub, nên không có PR hay CI.</td></tr>
+          <tr><td><code>wiki</code></td><td><span class="badge b-acc">Không áp dụng</span></td><td>Sinh tài liệu codebase và đăng lên Factory.</td><td>Viết README thủ công.</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout info"><strong>Nhận xét</strong>Bước nên bổ sung nhất là <code>security-review</code> và <code>review</code> trên toàn bộ mã, vì đây là ứng dụng có đăng nhập và phân quyền. Nếu bạn muốn, tôi có thể chạy hai skill này và báo cáo kết quả riêng.</div>
+    </section>
+
+    <section id="cong-cu">
+      <h2>3. Công cụ thực tế đã dùng</h2>
+      <p class="lead">Những công cụ thực sự làm nên dự án, và vai trò của từng cái.</p>
+      <div class="grid g3">
+        <div class="card"><h4>Script (điều phối)</h4><p>Gom nhiều thao tác vào một lần chạy, chạy song song các lệnh độc lập (ví dụ đọc nhiều file cùng lúc, build và đọc cấu hình cùng lúc), giúp giảm số vòng trao đổi.</p></div>
+        <div class="card"><h4>Execute (shell)</h4><p>Cài package, chạy Prisma migrate, build, Jest, Playwright, psql, quản lý <code>brew services</code>, khởi động và tắt server nền.</p></div>
+        <div class="card"><h4>Read / Create / Edit</h4><p>Đọc và viết toàn bộ mã nguồn. Edit dùng thay thế chính xác chuỗi, nên mỗi lần sửa nhỏ và dễ kiểm soát.</p></div>
+        <div class="card"><h4>Grep / Glob</h4><p>Tra cứu nhanh trong mã: tìm route, DTO, quy tắc phân quyền. Ví dụ dùng Grep để đối chiếu bảng phân quyền trong README với code thật.</p></div>
+        <div class="card"><h4>TodoWrite</h4><p>Danh sách 10 việc lớn, cập nhật trạng thái liên tục để bạn theo dõi tiến độ.</p></div>
+        <div class="card"><h4>AskUser</h4><p>Hỏi các quyết định quan trọng ở đầu: vị trí dự án, Homebrew hay Docker, phạm vi MVP.</p></div>
+      </div>
+    </section>
+
+    <section id="quy-trinh">
+      <h2>4. Quy trình từng bước</h2>
+      <p class="lead">Thứ tự làm việc thực tế, theo danh sách việc đã theo dõi trong phiên.</p>
+      <div class="timeline">
+        <div class="step"><h4>Làm rõ yêu cầu</h4><p>Hỏi bạn 3 quyết định trước khi viết mã.</p><ul><li>Thư mục <code>/Users/SPT/IdeaProjects/taskflow</code>.</li><li>Postgres/Redis cài bằng Homebrew thay vì Docker.</li><li>Làm đủ MVP, bỏ đính kèm tệp. Sau đó bạn bổ sung: không đẩy lên GitHub.</li></ul></div>
+        <div class="step"><h4>Chuẩn bị môi trường</h4><p>Khởi động Postgres 18 và Redis, tạo database <code>taskflow</code> và <code>taskflow_test</code>, chốt phiên bản package (NestJS 11, Prisma 6.19, Vite 7, TS 5.9).</p></div>
+        <div class="step"><h4>Backend: nền móng</h4><p>Monorepo npm workspaces, Prisma schema và migration đầu tiên. Ràng buộc "mỗi workspace đúng một Owner" được đặt ngay trong database bằng unique index một phần.</p></div>
+        <div class="step"><h4>Backend: bảo mật và tài khoản</h4><p>JWT access token ngắn hạn, refresh token xoay vòng trong cookie httpOnly có phát hiện dùng lại, quản lý phiên, đổi mật khẩu thu hồi phiên khác, argon2, Helmet, giới hạn tần suất lưu trên Redis, Swagger.</p></div>
+        <div class="step"><h4>Backend: nghiệp vụ</h4><p>Workspace, thành viên, link mời (token được hash, giới hạn số lượt), chuyển Owner; board, cột, thẻ, bình luận với khóa dòng khi sắp xếp; audit log có lọc và phân trang. Người ngoài workspace nhận 404 để không lộ tài nguyên.</p></div>
+        <div class="step"><h4>Test backend</h4><p>Viết test Jest + Supertest cho auth, phân quyền, board và audit, chạy trên database test riêng. Kết quả 49/49 pass.</p></div>
+        <div class="step"><h4>Frontend</h4><p>React + Vite + Tailwind, TanStack Query, refresh token chỉ gọi một lần dù nhiều request cùng hết hạn, i18n Việt/Anh, kanban kéo thả bằng dnd-kit, modal thẻ với Markdown được lọc an toàn, trang thành viên, audit, tài khoản.</p></div>
+        <div class="step"><h4>Test E2E và build</h4><p>Playwright chạy trên Chrome thật ở desktop, tablet, điện thoại: 5/5 pass. Typecheck và <code>vite build</code> thành công.</p></div>
+        <div class="step"><h4>Tài liệu và dữ liệu demo</h4><p>Viết README; thêm lệnh <code>npm run seed:demo</code> tạo 4 tài khoản, 2 workspace, 4 board, 16 thẻ, bình luận. Script chạy lại được và tự chờ khi bị giới hạn tần suất.</p></div>
+      </div>
+    </section>
+
+    <section id="van-de">
+      <h2>5. Vấn đề gặp phải và cách xử lý</h2>
+      <p class="lead">Các lỗi thật đã gặp trong quá trình làm, cùng nguyên nhân và cách sửa.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Vấn đề</th><th>Nguyên nhân</th><th>Cách xử lý</th></tr></thead>
+        <tbody>
+          <tr><td>Postgres không chạy được ở cổng mặc định</td><td>Máy đã có Postgres khác chiếm 5432, 5433, 5434.</td><td>Chuyển Postgres 18 (Homebrew) sang cổng 5440 trong <code>postgresql.conf</code>; cập nhật <code>.env</code>. Thay đổi này đảo ngược được.</td></tr>
+          <tr><td>Build API không sinh thư mục <code>dist</code></td><td>Chế độ build incremental của TypeScript giữ cache cũ nên bỏ qua việc xuất file.</td><td>Đặt <code>incremental: false</code> trong <code>tsconfig.build.json</code>.</td></tr>
+          <tr><td>Playwright không có trình duyệt</td><td>Chromium đi kèm Playwright chưa cài, và ổ đĩa còn ít chỗ.</td><td>Dùng Google Chrome có sẵn qua <code>channel: 'chrome'</code>; có biến <code>PW_CHANNEL</code> để đổi.</td></tr>
+          <tr><td>Thẻ kanban bị coi là "disabled"</td><td>dnd-kit gắn thuộc tính aria khiến thẻ không bấm được trong test.</td><td>Đặt <code>aria-disabled={false}</code> cho thẻ.</td></tr>
+          <tr><td>Trang audit hiển thị danh sách thành viên cũ</td><td>Dữ liệu thành viên lấy từ cache.</td><td>Trang audit luôn tải lại danh sách thành viên.</td></tr>
+          <tr><td>Script demo lỗi lần đầu</td><td>Đọc sai cấu trúc dữ liệu trả về của API board.</td><td>Sửa cách đọc; thêm logic xóa dữ liệu tạo dở rồi tạo lại.</td></tr>
+          <tr><td>Script demo bị chặn (HTTP 429)</td><td>Giới hạn 10 lần đăng ký/đăng nhập mỗi phút đúng như thiết kế.</td><td>Đăng nhập trước, chỉ đăng ký khi cần; tự chờ và thử lại khi gặp 429.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="kiem-thu">
+      <h2>6. Kiểm thử</h2>
+      <p class="lead">Những gì đã được kiểm chứng bằng chạy thật.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Loại</th><th>Phạm vi</th><th>Kết quả</th></tr></thead>
+        <tbody>
+          <tr><td>Unit + integration API</td><td>Auth, phiên, refresh token, phân quyền theo vai trò, board/thẻ, audit log, quy tắc vai trò</td><td><span class="badge b-ok">49/49 pass</span></td></tr>
+          <tr><td>E2E Playwright</td><td>Luồng chính và giao diện trên desktop, tablet, điện thoại</td><td><span class="badge b-ok">5/5 pass</span></td></tr>
+          <tr><td>Typecheck + build web</td><td><code>tsc --noEmit</code>, <code>vite build</code></td><td><span class="badge b-ok">Thành công</span> <span class="badge b-warn">Cảnh báo bundle ~750 kB</span></td></tr>
+          <tr><td>Dữ liệu demo</td><td>Đếm lại trong database sau khi chạy script; cả 4 tài khoản đăng nhập được qua API</td><td><span class="badge b-ok">Khớp</span></td></tr>
+          <tr><td>Rà UI bằng mắt với dữ liệu demo</td><td>Mở trình duyệt xem board demo</td><td><span class="badge b-bad">Chưa làm</span></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="kien-truc">
+      <h2>7. Kiến trúc và quyết định thiết kế</h2>
+      <p class="lead">Những lựa chọn chính và lý do.</p>
+      <div class="grid g2">
+        <div class="card"><h4>Phân quyền tập trung</h4><ul><li>Một module <code>access</code> quyết định mọi quyền xem, sửa, quản lý.</li><li>Người ngoài workspace nhận 404 thay vì 403.</li><li>Admin chỉ quản lý được Member và Viewer.</li></ul></div>
+        <div class="card"><h4>Phiên đăng nhập an toàn</h4><ul><li>Refresh token trong cookie httpOnly, SameSite=Strict, chỉ gửi tới <code>/api/auth</code>.</li><li>Xoay vòng token, phát hiện dùng lại, có 60 giây ân hạn khi nhiều tab cùng làm mới.</li></ul></div>
+        <div class="card"><h4>Toàn vẹn dữ liệu</h4><ul><li>Ràng buộc một Owner nằm trong database.</li><li>Khóa dòng board khi kéo thả để vị trí thẻ luôn liên tục.</li><li>Link mời đếm lượt bằng cập nhật có điều kiện.</li></ul></div>
+        <div class="card"><h4>Audit log</h4><ul><li>Ghi thay đổi dữ liệu (kèm trường thay đổi) và sự kiện bảo mật.</li><li>Ẩn nội dung mô tả trong log.</li><li>Lọc theo loại, hành động, người, thời gian; phân trang bằng cursor.</li></ul></div>
+      </div>
+    </section>
+
+    <section id="han-che">
+      <h2>8. Hạn chế và đề xuất</h2>
+      <p class="lead">Những điểm còn thiếu hoặc nên làm tiếp.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Mục</th><th>Mức độ</th><th>Đề xuất</th></tr></thead>
+        <tbody>
+          <tr><td>Chưa rà soát bảo mật và code review độc lập</td><td><span class="badge b-warn">Nên làm</span></td><td>Chạy skill <code>security-review</code> và <code>review</code>.</td></tr>
+          <tr><td>File JS của web khoảng 750 kB</td><td><span class="badge b-acc">Nhẹ</span></td><td>Tách code theo trang bằng <code>React.lazy</code>.</td></tr>
+          <tr><td>Chưa có đính kèm tệp</td><td><span class="badge b-acc">Ngoài phạm vi</span></td><td>Làm ở giai đoạn sau nếu cần.</td></tr>
+          <tr><td>Chưa có git, CI</td><td><span class="badge b-acc">Theo yêu cầu</span></td><td>Khi cần, <code>git init</code> và thiết lập CI chạy test.</td></tr>
+          <tr><td>Database còn khoảng 19 tài khoản <code>@e2e.test</code></td><td><span class="badge b-acc">Nhẹ</span></td><td>Có thể xóa hoặc để E2E dùng database riêng.</td></tr>
+          <tr><td>Postgres đổi sang cổng 5440</td><td><span class="badge b-acc">Lưu ý</span></td><td>Đổi lại dòng <code>port</code> trong <code>postgresql.conf</code> nếu cần.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <footer>Báo cáo do Droid tạo cho dự án TaskFlow · 11/12/2026</footer>
+  </main>
+</div>
+</body>
+</html>

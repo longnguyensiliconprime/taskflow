@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+apps/web/e2e/.auth/
+.DS_Store
