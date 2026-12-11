@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma, Role } from '@prisma/client';
 import { AccessService } from '../access/access.service';
+import { StorageService } from '../attachments/storage.service';
 import { AuditService, diffFields } from '../audit/audit.service';
+import { EventsService } from '../events/events.module';
 import type { ReqCtx } from '../common/context';
 import { Errors } from '../common/errors';
 import { assignableRoles, canManageMember, ROLE_RANK } from '../common/roles';
@@ -14,7 +16,13 @@ export class WorkspacesService {
     private readonly prisma: PrismaService,
     private readonly access: AccessService,
     private readonly audit: AuditService,
+    private readonly events: EventsService,
+    private readonly storage: StorageService,
   ) {}
+
+  private async memberInfo(userId: string) {
+    return this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true } });
+  }
 
   async listMine(userId: string) {
     const rows = await this.prisma.membership.findMany({
@@ -69,6 +77,7 @@ export class WorkspacesService {
     await this.access.requireRole(ctx.userId, wsId, 'OWNER');
     const ws = await this.prisma.workspace.findUniqueOrThrow({ where: { id: wsId }, include: { _count: { select: { memberships: true, boards: true } } } });
     if (confirmName !== ws.name) throw Errors.badRequest('CONFIRM_NAME_MISMATCH');
+    const boardIds = (await this.prisma.board.findMany({ where: { workspaceId: wsId }, select: { id: true } })).map((b) => b.id);
     await this.prisma.$transaction(async (tx) => {
       // The audit log has no FK to workspace, so this entry survives the cascade delete.
       await this.audit.log(
@@ -84,6 +93,8 @@ export class WorkspacesService {
       );
       await tx.workspace.delete({ where: { id: wsId } });
     });
+    await this.storage.removePrefix(wsId);
+    await this.events.publish({ type: 'workspace.deleted', workspaceId: wsId, actorId: ctx.userId, data: { boardIds } });
   }
 
   async members(userId: string, wsId: string) {
@@ -104,15 +115,21 @@ export class WorkspacesService {
     if (!target) throw Errors.notFound('MEMBER_NOT_FOUND');
     if (!canManageMember(actor.role, target.role) || !assignableRoles(actor.role).includes(dto.role)) throw Errors.forbidden();
     if (target.role === dto.role) return { userId: targetUserId, role: target.role };
-    return this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       await tx.membership.update({ where: { id: target.id }, data: { role: dto.role } });
       await this.audit.log(
         { workspaceId: wsId, action: 'member.role_changed', entityType: 'member', entityId: targetUserId, metadata: { from: target.role, to: dto.role } },
         ctx,
         tx,
       );
-      return { userId: targetUserId, role: dto.role };
     });
+    await this.events.publish({
+      type: 'member.role_changed',
+      workspaceId: wsId,
+      actorId: ctx.userId,
+      data: { member: { ...(await this.memberInfo(targetUserId)), role: dto.role }, from: target.role, to: dto.role },
+    });
+    return { userId: targetUserId, role: dto.role };
   }
 
   async removeMember(ctx: ReqCtx, wsId: string, targetUserId: string) {
@@ -121,6 +138,7 @@ export class WorkspacesService {
     const target = await this.prisma.membership.findUnique({ where: { workspaceId_userId: { workspaceId: wsId, userId: targetUserId } } });
     if (!target) throw Errors.notFound('MEMBER_NOT_FOUND');
     if (!canManageMember(actor.role, target.role)) throw Errors.forbidden();
+    const info = await this.memberInfo(targetUserId);
     await this.prisma.$transaction(async (tx) => {
       await this.detachMember(tx, wsId, targetUserId);
       await this.audit.log(
@@ -129,15 +147,18 @@ export class WorkspacesService {
         tx,
       );
     });
+    await this.events.publish({ type: 'member.removed', workspaceId: wsId, actorId: ctx.userId, data: { member: { ...info, role: target.role } } });
   }
 
   async leave(ctx: ReqCtx, wsId: string) {
     const m = await this.access.membership(ctx.userId, wsId);
     if (m.role === 'OWNER') throw Errors.conflict('OWNER_CANNOT_LEAVE');
+    const info = await this.memberInfo(ctx.userId);
     await this.prisma.$transaction(async (tx) => {
       await this.detachMember(tx, wsId, ctx.userId);
       await this.audit.log({ workspaceId: wsId, action: 'member.left', entityType: 'member', entityId: ctx.userId, metadata: { role: m.role } }, ctx, tx);
     });
+    await this.events.publish({ type: 'member.left', workspaceId: wsId, actorId: ctx.userId, data: { member: { ...info, role: m.role } } });
   }
 
   private async detachMember(tx: Prisma.TransactionClient, wsId: string, userId: string) {

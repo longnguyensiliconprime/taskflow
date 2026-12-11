@@ -65,9 +65,9 @@ export class AccessService {
     return { column, ...(await this.board(userId, column.boardId, need, 'COLUMN_NOT_FOUND')) };
   }
 
-  async card(userId: string, cardId: string, need: BoardNeed) {
+  async card(userId: string, cardId: string, need: BoardNeed, notFoundCode = 'CARD_NOT_FOUND') {
     const card = await this.prisma.card.findUnique({ where: { id: cardId } });
-    if (!card) throw Errors.notFound('CARD_NOT_FOUND');
-    return { card, ...(await this.board(userId, card.boardId, need, 'CARD_NOT_FOUND')) };
+    if (!card) throw Errors.notFound(notFoundCode);
+    return { card, ...(await this.board(userId, card.boardId, need, notFoundCode)) };
   }
 }

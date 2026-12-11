@@ -19,6 +19,22 @@ enum BoardVisibility {
   WORKSPACE
 }
 
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum TokenScope {
+  READ
+  WRITE
+}
+
+enum DeliveryStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
 enum Priority {
   LOW
   MEDIUM
@@ -35,6 +51,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  emailVerifiedAt  DateTime?
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+
   sessions       Session[]
   memberships    Membership[]
   boardsCreated  Board[]      @relation("BoardCreator")
@@ -43,6 +63,41 @@ model User {
   comments       Comment[]
   invitesCreated Invite[]
   auditLogs      AuditLog[]
+  emailTokens    EmailToken[]
+  attachments    Attachment[]
+  apiTokens      ApiToken[]
+  webhooks       Webhook[]
+}
+
+/// Single-use link tokens sent by email; only a SHA-256 of the token is stored.
+model EmailToken {
+  id        String         @id @default(uuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      EmailTokenType
+  tokenHash String         @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, type])
+}
+
+model ApiToken {
+  id         String     @id @default(uuid())
+  userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  /// First characters of the token, shown in the UI so users can tell tokens apart.
+  prefix     String
+  tokenHash  String     @unique
+  scope      TokenScope
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([userId])
 }
 
 model Session {
@@ -70,6 +125,8 @@ model Workspace {
   memberships Membership[]
   invites     Invite[]
   boards      Board[]
+  attachments Attachment[]
+  webhooks    Webhook[]
 }
 
 /// Một workspace luôn có đúng một OWNER: migration thêm partial unique index
@@ -118,6 +175,7 @@ model Board {
   updatedAt   DateTime        @updatedAt
   columns     Column[]
   cards       Card[]
+  attachments Attachment[]
 
   @@index([workspaceId])
 }
@@ -153,7 +211,12 @@ model Card {
   createdBy   User?     @relation("CardCreator", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+  /// Incremented on every edit or move; clients send it back to detect overwrites.
+  version     Int       @default(0)
+  /// { [field]: { version, userId } } for the last write of each field.
+  editMeta    Json?
   comments    Comment[]
+  attachments Attachment[]
 
   @@index([columnId, position])
   @@index([boardId])
@@ -170,6 +233,63 @@ model Comment {
   updatedAt DateTime @updatedAt
 
   @@index([cardId])
+}
+
+model Attachment {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  boardId     String
+  board       Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  cardId      String
+  card        Card      @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  uploaderId  String?
+  uploader    User?     @relation(fields: [uploaderId], references: [id], onDelete: SetNull)
+  filename    String
+  mimeType    String
+  size        Int
+  /// Path relative to UPLOAD_DIR: <workspaceId>/<boardId>/<cardId>/<uuid>.
+  storageKey  String    @unique
+  createdAt   DateTime  @default(now())
+
+  @@index([cardId])
+  @@index([workspaceId])
+}
+
+model Webhook {
+  id          String            @id @default(uuid())
+  workspaceId String
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  url         String
+  events      String[]
+  active      Boolean           @default(true)
+  /// AES-256-GCM encrypted signing secret (iv.tag.ciphertext, base64url).
+  secretEnc   String
+  createdById String?
+  createdBy   User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  deliveries  WebhookDelivery[]
+
+  @@index([workspaceId])
+}
+
+model WebhookDelivery {
+  id             String         @id @default(uuid())
+  webhookId      String
+  webhook        Webhook        @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event          String
+  payload        Json
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  responseStatus Int?
+  error          String?
+  durationMs     Int?
+  redeliveryOf   String?
+  createdAt      DateTime       @default(now())
+  lastAttemptAt  DateTime?
+
+  @@index([webhookId, createdAt])
 }
 
 /// Bản ghi bất biến. workspaceId cố ý không có khóa ngoại để log vẫn còn sau khi workspace bị xóa.

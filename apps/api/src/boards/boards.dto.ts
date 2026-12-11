@@ -130,6 +130,12 @@ export class UpdateCardDto {
   @IsOptional()
   @IsIn(PRIORITIES)
   priority?: Priority;
+
+  /** Card version the client edited from; used to report overwritten changes. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  baseVersion?: number;
 }
 
 export class MoveCardDto {
@@ -140,6 +146,11 @@ export class MoveCardDto {
   @IsInt()
   @Min(0)
   index: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  baseVersion?: number;
 }
 
 export class CommentDto {

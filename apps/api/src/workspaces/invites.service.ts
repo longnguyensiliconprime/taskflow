@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { AccessService } from '../access/access.service';
 import { AuditService } from '../audit/audit.service';
+import { EventsService } from '../events/events.module';
 import { sha256 } from '../auth/auth.service';
 import type { ReqCtx } from '../common/context';
 import { Errors } from '../common/errors';
@@ -24,6 +25,7 @@ export class InvitesService {
     private readonly prisma: PrismaService,
     private readonly access: AccessService,
     private readonly audit: AuditService,
+    private readonly events: EventsService,
   ) {}
 
   /** The raw token is returned once; only its hash is stored. */
@@ -95,7 +97,7 @@ export class InvitesService {
     if (existing) return { workspaceId: invite.workspaceId, role: existing.role, alreadyMember: true };
     const status = inviteStatus(invite);
     if (status !== 'active') throw Errors.conflict(`INVITE_${status.toUpperCase()}`);
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       // Compare-and-set on useCount so concurrent accepts cannot exceed maxUses.
       const claimed = await tx.invite.updateMany({
         where: { id: invite.id, useCount: invite.useCount, revokedAt: null },
@@ -110,5 +112,8 @@ export class InvitesService {
       );
       return { workspaceId: invite.workspaceId, role: invite.role, alreadyMember: false };
     });
+    const user = await this.prisma.user.findUnique({ where: { id: ctx.userId }, select: { id: true, name: true, email: true } });
+    await this.events.publish({ type: 'member.joined', workspaceId: invite.workspaceId, actorId: ctx.userId, data: { member: { ...user, role: invite.role } } });
+    return result;
   }
 }

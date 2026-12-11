@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { AccessService } from '../access/access.service';
+import { StorageService } from '../attachments/storage.service';
 import { AuditService, diffFields } from '../audit/audit.service';
+import { EventsService } from '../events/events.module';
 import type { ReqCtx } from '../common/context';
 import { Errors } from '../common/errors';
 import { atLeast } from '../common/roles';
@@ -22,7 +24,8 @@ export const cardSummarySelect = {
   updatedAt: true,
   description: true,
   assignee: { select: { id: true, name: true } },
-  _count: { select: { comments: true } },
+  version: true,
+  _count: { select: { comments: true, attachments: true } },
 } satisfies Prisma.CardSelect;
 
 @Injectable()
@@ -31,7 +34,13 @@ export class BoardsService {
     private readonly prisma: PrismaService,
     private readonly access: AccessService,
     private readonly audit: AuditService,
+    private readonly events: EventsService,
+    private readonly storage: StorageService,
   ) {}
+
+  private publish(type: string, board: { id: string; workspaceId: string; name: string }, ctx: ReqCtx, data: Record<string, unknown> = {}) {
+    return this.events.publish({ type, workspaceId: board.workspaceId, boardId: board.id, actorId: ctx.userId, data: { board: { id: board.id, name: board.name }, ...data } });
+  }
 
   async list(userId: string, wsId: string) {
     const m = await this.access.membership(userId, wsId);
@@ -95,7 +104,12 @@ export class BoardsService {
       assignees,
       columns: columns.map((c) => ({
         ...c,
-        cards: c.cards.map(({ description, _count, ...card }) => ({ ...card, hasDescription: !!description, commentCount: _count.comments })),
+        cards: c.cards.map(({ description, _count, ...card }) => ({
+          ...card,
+          hasDescription: !!description,
+          commentCount: _count.comments,
+          attachmentCount: _count.attachments,
+        })),
       })),
     };
   }
@@ -104,7 +118,7 @@ export class BoardsService {
     const { board } = await this.access.board(ctx.userId, boardId, 'manage');
     const changes = diffFields(board, dto, ['description']);
     if (!Object.keys(changes).length) return board;
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.board.update({ where: { id: boardId }, data: dto });
       await this.audit.log(
         { workspaceId: board.workspaceId, action: 'board.updated', entityType: 'board', entityId: boardId, metadata: { name: updated.name, changes } },
@@ -113,6 +127,8 @@ export class BoardsService {
       );
       return updated;
     });
+    await this.publish('board.updated', updated, ctx, { fields: Object.keys(changes), visibility: updated.visibility });
+    return updated;
   }
 
   async remove(ctx: ReqCtx, boardId: string) {
@@ -126,11 +142,13 @@ export class BoardsService {
       );
       await tx.board.delete({ where: { id: boardId } });
     });
+    await this.storage.removePrefix(board.workspaceId, boardId);
+    await this.publish('board.deleted', board, ctx);
   }
 
   async createColumn(ctx: ReqCtx, boardId: string, dto: ColumnNameDto) {
     const { board } = await this.access.board(ctx.userId, boardId, 'edit');
-    return this.prisma.$transaction(async (tx) => {
+    const column = await this.prisma.$transaction(async (tx) => {
       await lockBoard(tx, boardId);
       const count = await tx.column.count({ where: { boardId } });
       const column = await tx.column.create({ data: { boardId, name: dto.name, position: count } });
@@ -139,14 +157,16 @@ export class BoardsService {
         ctx,
         tx,
       );
-      return { ...column, cards: [] };
+      return column;
     });
+    await this.publish('column.created', board, ctx, { column: { id: column.id, name: column.name, position: column.position } });
+    return { ...column, cards: [] };
   }
 
   async renameColumn(ctx: ReqCtx, columnId: string, dto: ColumnNameDto) {
     const { column, board } = await this.access.column(ctx.userId, columnId, 'edit');
     if (column.name === dto.name) return column;
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.column.update({ where: { id: columnId }, data: { name: dto.name } });
       await this.audit.log(
         { workspaceId: board.workspaceId, action: 'column.updated', entityType: 'column', entityId: columnId, metadata: { boardId: board.id, changes: { name: { from: column.name, to: dto.name } } } },
@@ -155,11 +175,13 @@ export class BoardsService {
       );
       return updated;
     });
+    await this.publish('column.updated', board, ctx, { column: { id: columnId, name: updated.name } });
+    return updated;
   }
 
   async moveColumn(ctx: ReqCtx, columnId: string, dto: MoveColumnDto) {
     const { column, board } = await this.access.column(ctx.userId, columnId, 'edit');
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await lockBoard(tx, board.id);
       const cols = await tx.column.findMany({ where: { boardId: board.id }, orderBy: { position: 'asc' }, select: { id: true, position: true } });
       const from = cols.findIndex((c) => c.id === columnId);
@@ -173,18 +195,21 @@ export class BoardsService {
         ctx,
         tx,
       );
-      return { id: columnId, position: to };
+      return { id: columnId, position: to, moved: true };
     });
+    if ('moved' in result) await this.publish('column.moved', board, ctx, { column: { id: columnId, name: column.name, position: result.position } });
+    return { id: result.id, position: result.position };
   }
 
   /** Allowed only when the column has no active cards; its archived cards are deleted with it. */
   async removeColumn(ctx: ReqCtx, columnId: string) {
     const { column, board } = await this.access.column(ctx.userId, columnId, 'edit');
-    await this.prisma.$transaction(async (tx) => {
+    const removedCards = await this.prisma.$transaction(async (tx) => {
       await lockBoard(tx, board.id);
       const active = await tx.card.count({ where: { columnId, archivedAt: null } });
       if (active > 0) throw Errors.conflict('COLUMN_NOT_EMPTY');
-      const archived = await tx.card.count({ where: { columnId } });
+      const archivedCards = await tx.card.findMany({ where: { columnId }, select: { id: true } });
+      const archived = archivedCards.length;
       await tx.column.delete({ where: { id: columnId } });
       const cols = await tx.column.findMany({ where: { boardId: board.id }, orderBy: { position: 'asc' }, select: { id: true, position: true } });
       await renumberColumns(tx, cols);
@@ -193,7 +218,10 @@ export class BoardsService {
         ctx,
         tx,
       );
+      return archivedCards;
     });
+    await Promise.all(removedCards.map((c) => this.storage.removePrefix(board.workspaceId, board.id, c.id)));
+    await this.publish('column.deleted', board, ctx, { column: { id: columnId, name: column.name } });
   }
 
   async archivedCards(userId: string, boardId: string) {

@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
-export const AUDIT_CATEGORIES = ['workspace', 'member', 'invite', 'ownership', 'board', 'column', 'card', 'comment'] as const;
+export const AUDIT_CATEGORIES = ['workspace', 'member', 'invite', 'ownership', 'board', 'column', 'card', 'comment', 'attachment', 'webhook'] as const;
 
 export class AuditQueryDto {
   /** Action prefix, e.g. `card` matches `card.created`, `card.moved`... */

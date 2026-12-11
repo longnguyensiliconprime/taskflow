@@ -13,6 +13,14 @@ import { HealthController } from './health.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { REDIS, RedisModule } from './redis/redis.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
+import { AttachmentsModule } from './attachments/attachments.module';
+import { EventsModule } from './events/events.module';
+import { JobsModule } from './jobs/jobs.module';
+import { MailModule } from './mail/mail.module';
+import { RealtimeModule } from './realtime/realtime.module';
+import { TokensModule } from './tokens/tokens.controller';
+import { TokensServiceModule } from './tokens/tokens.service';
+import { WebhooksModule } from './webhooks/webhooks.module';
 
 @Module({
   imports: [
@@ -30,9 +38,17 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     PrismaModule,
     AuditModule,
     AccessModule,
+    JobsModule,
+    EventsModule,
+    MailModule,
+    TokensServiceModule,
     AuthModule,
     WorkspacesModule,
     BoardsModule,
+    AttachmentsModule,
+    RealtimeModule,
+    WebhooksModule,
+    TokensModule,
   ],
   controllers: [HealthController],
   providers: [

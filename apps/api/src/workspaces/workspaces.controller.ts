@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Ctx, type ReqCtx } from '../common/context';
+import { Ctx, RequireVerified, type ReqCtx } from '../common/context';
 import { InvitesService } from './invites.service';
 import {
   ChangeRoleDto,
@@ -26,6 +26,7 @@ export class WorkspacesController {
     return this.workspaces.listMine(ctx.userId);
   }
 
+  @RequireVerified()
   @Post()
   create(@Ctx() ctx: ReqCtx, @Body() dto: CreateWorkspaceDto) {
     return this.workspaces.create(ctx, dto);
@@ -104,6 +105,7 @@ export class InvitesController {
     return this.invites.preview(ctx.userId, token);
   }
 
+  @RequireVerified()
   @HttpCode(200)
   @Post(':token/accept')
   accept(@Ctx() ctx: ReqCtx, @Param('token') token: string) {

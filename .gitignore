@@ -3,6 +3,7 @@ dist/
 .env
 *.tsbuildinfo
 coverage/
+storage/
 playwright-report/
 test-results/
 apps/web/e2e/.auth/

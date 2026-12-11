@@ -15,5 +15,6 @@ import { MeController } from './me.controller';
   ],
   providers: [AuthService, JwtStrategy],
   controllers: [AuthController, MeController],
+  exports: [JwtModule],
 })
 export class AuthModule {}

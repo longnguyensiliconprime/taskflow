@@ -3,7 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { clientInfo, Public } from '../common/context';
-import { LoginDto, RegisterDto } from './auth.dto';
+import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto, VerifyEmailDto } from './auth.dto';
 import { AuthService, type AuthResult } from './auth.service';
 
 export const REFRESH_COOKIE = 'tf_refresh';
@@ -52,6 +52,28 @@ export class AuthController {
       if (code !== 'SESSION_CONFLICT') res.clearCookie(REFRESH_COOKIE, cookieOptions());
       throw e;
     }
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(204)
+  @Post('forgot-password')
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    await this.auth.forgotPassword(dto.email, clientInfo(req));
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(204)
+  @Post('reset-password')
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.auth.resetPassword(dto, clientInfo(req));
+    res.clearCookie(REFRESH_COOKIE, cookieOptions());
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(204)
+  @Post('verify-email')
+  async verifyEmail(@Body() dto: VerifyEmailDto, @Req() req: Request) {
+    await this.auth.verifyEmail(dto.token, clientInfo(req));
   }
 
   @HttpCode(204)

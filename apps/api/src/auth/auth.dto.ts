@@ -59,3 +59,27 @@ export class ChangePasswordDto {
   @MaxLength(128)
   newPassword: string;
 }
+
+export class ForgotPasswordDto {
+  @Trim()
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @MaxLength(200)
+  token: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword: string;
+}
+
+export class VerifyEmailDto {
+  @IsString()
+  @MaxLength(200)
+  token: string;
+}

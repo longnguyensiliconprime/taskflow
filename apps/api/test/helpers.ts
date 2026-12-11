@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import type { Role } from '@prisma/client';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { MailService } from '../src/mail/mail.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { configureApp } from '../src/setup';
 
@@ -46,7 +47,7 @@ export class Harness {
 
   async reset() {
     await this.prisma.$executeRawUnsafe(
-      'TRUNCATE "AuditLog","Comment","Card","Column","Board","Invite","Membership","Session","Workspace","User" CASCADE',
+      'TRUNCATE "WebhookDelivery","Webhook","ApiToken","EmailToken","Attachment","AuditLog","Comment","Card","Column","Board","Invite","Membership","Session","Workspace","User" CASCADE',
     );
   }
 
@@ -65,9 +66,24 @@ export class Harness {
     };
   }
 
-  async user(name: string): Promise<TestUser> {
+  mail() {
+    return this.app.get(MailService);
+  }
+
+  /** Token from the most recent email sent to `to` whose link contains `path`. */
+  mailToken(to: string, path: '/verify-email' | '/reset-password') {
+    const m = [...this.mail().outbox].reverse().find((x) => x.to === to && x.text.includes(path));
+    const token = m?.text.match(new RegExp(`${path}\\?token=([\\w-]+)`))?.[1];
+    if (!token) throw new Error(`no ${path} email for ${to}`);
+    return token;
+  }
+
+  async user(name: string, opts: { verified?: boolean } = {}): Promise<TestUser> {
     const email = `${name.toLowerCase()}-${++seq}-${Date.now()}@test.dev`;
     const res = await this.http().post('/api/auth/register').send({ email, name, password: PASSWORD }).expect(201);
+    if (opts.verified !== false) {
+      await this.http().post('/api/auth/verify-email').send({ token: this.mailToken(email, '/verify-email') }).expect(204);
+    }
     return { id: res.body.user.id, email, name, token: res.body.accessToken, cookie: refreshCookie(res) };
   }
 

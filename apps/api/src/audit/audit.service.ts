@@ -7,6 +7,8 @@ export type Db = Prisma.TransactionClient | PrismaService;
 
 export interface AuditActor {
   userId?: string | null;
+  /** Set when the request was authenticated with an API token rather than a session. */
+  tokenId?: string;
   ip?: string;
   userAgent?: string;
 }
@@ -29,6 +31,13 @@ export const SECURITY_ACTIONS = [
   'auth.refresh_token_reuse',
   'session.revoked',
   'session.revoked_others',
+  'auth.login_blocked',
+  'auth.account_locked',
+  'auth.email_verified',
+  'auth.password_reset_requested',
+  'auth.password_reset',
+  'token.created',
+  'token.revoked',
 ];
 
 const MAX_STRING = 500;
@@ -62,6 +71,7 @@ export class AuditService {
 
   /** Pass the transaction client so the entry commits or rolls back with the change it records. */
   async log(entry: AuditEntry, actor: AuditActor, db: Db = this.prisma) {
+    const metadata = actor.tokenId ? { ...entry.metadata, viaApiToken: actor.tokenId } : entry.metadata;
     await db.auditLog.create({
       data: {
         workspaceId: entry.workspaceId ?? null,
@@ -69,7 +79,7 @@ export class AuditService {
         action: entry.action,
         entityType: entry.entityType,
         entityId: entry.entityId ?? null,
-        metadata: entry.metadata ? (clip(entry.metadata) as Prisma.InputJsonValue) : undefined,
+        metadata: metadata ? (clip(metadata) as Prisma.InputJsonValue) : undefined,
         ip: actor.ip,
         userAgent: actor.userAgent,
       },
