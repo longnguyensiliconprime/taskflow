@@ -5,7 +5,7 @@ import { useAuth } from './lib/auth';
 import { AppLayout } from './pages/AppLayout';
 import { AccountPage } from './pages/AccountPage';
 import { AuditPage } from './pages/AuditPage';
-import { LoginPage, RegisterPage } from './pages/AuthPages';
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/AuthPages';
 import { BoardPage } from './pages/BoardPage';
 import { BoardsPage } from './pages/BoardsPage';
 import { InvitePage } from './pages/InvitePage';
@@ -13,6 +13,7 @@ import { MembersPage } from './pages/MembersPage';
 import { NotFound } from './pages/NotFound';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkspaceLayout } from './pages/WorkspaceLayout';
+import { WebhooksPage } from './pages/WebhooksPage';
 import { WorkspacesPage } from './pages/WorkspacesPage';
 
 /** Only allow same-app relative redirects after login. */
@@ -39,6 +40,10 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
       <Route path="/register" element={<PublicOnly><RegisterPage /></PublicOnly>} />
+      <Route path="/forgot-password" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
+      {/* Reachable signed in or out: the link comes from an email. */}
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
         <Route index element={<WorkspacesPage />} />
         <Route path="account" element={<AccountPage />} />
@@ -47,6 +52,7 @@ export default function App() {
           <Route index element={<BoardsPage />} />
           <Route path="members" element={<MembersPage />} />
           <Route path="audit" element={<AuditPage />} />
+          <Route path="webhooks" element={<WebhooksPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
         <Route path="w/:wsId/b/:boardId" element={<BoardPage />} />

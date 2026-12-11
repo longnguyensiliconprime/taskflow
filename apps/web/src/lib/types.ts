@@ -9,6 +9,7 @@ export interface User {
   name: string;
   locale: Locale;
   createdAt: string;
+  emailVerified: boolean;
 }
 export interface AuthResponse {
   accessToken: string;
@@ -86,6 +87,8 @@ export interface CardSummary {
   createdById: string | null;
   hasDescription: boolean;
   commentCount: number;
+  attachmentCount: number;
+  version: number;
 }
 export interface Column {
   id: string;
@@ -123,6 +126,8 @@ export interface CardDetail {
   updatedAt: string;
   column: Ref;
   comments: Comment[];
+  attachments: Attachment[];
+  version: number;
   permissions: BoardPermissions & { canDelete: boolean };
 }
 export interface ArchivedCard {
@@ -163,4 +168,59 @@ export interface SecurityEvent {
   ip: string | null;
   userAgent: string | null;
   createdAt: string;
+}
+
+export interface Attachment {
+  id: string;
+  cardId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  uploader: Ref | null;
+  previewable: boolean;
+  canDelete: boolean;
+}
+export interface Overwrite {
+  field: string;
+  userId: string;
+}
+export type TokenScope = 'READ' | 'WRITE';
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: TokenScope;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+export type DeliveryStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
+export interface Webhook {
+  id: string;
+  workspaceId: string;
+  url: string;
+  events: string[];
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastDelivery?: { status: DeliveryStatus; createdAt: string; responseStatus: number | null } | null;
+}
+export interface WebhookDelivery {
+  id: string;
+  webhookId: string;
+  event: string;
+  status: DeliveryStatus;
+  attempts: number;
+  responseStatus: number | null;
+  error: string | null;
+  durationMs: number | null;
+  lastAttemptAt: string | null;
+  redeliveryOf: string | null;
+  createdAt: string;
+  payload: unknown;
+}
+export interface DeliveryPage {
+  items: WebhookDelivery[];
+  nextCursor: string | null;
 }

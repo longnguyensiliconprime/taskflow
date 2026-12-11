@@ -13,6 +13,7 @@ interface AuthContextValue {
   register: (data: { email: string; name: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   updateUser: (u: User) => void;
+  reloadUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -58,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus('anonymous');
       },
       updateUser: setUser,
+      reloadUser: async () => setUser(await http.get<User>('/me')),
     }),
     [user, status, accept, qc],
   );

@@ -25,14 +25,15 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlignLeft, Calendar, GripVertical, MessageSquare, Plus, Trash2 } from 'lucide-react';
+import { AlignLeft, Calendar, GripVertical, MessageSquare, Paperclip, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Button } from '../components/ui';
 import { http } from '../lib/api';
 import { formatDueDate, isOverdue } from '../lib/format';
 import { qk } from '../lib/queries';
-import type { BoardDetail, CardSummary, Priority } from '../lib/types';
+import { overwriteNotice } from '../lib/realtime';
+import type { BoardDetail, CardSummary, Overwrite, Priority } from '../lib/types';
 
 type ColState = { id: string; name: string; cardIds: string[] };
 
@@ -94,7 +95,11 @@ export function Kanban({ data, onOpenCard }: { data: BoardDetail; onOpenCard: (i
 
   const invalidate = () => qc.invalidateQueries({ queryKey: qk.board(boardId) });
   const moveCard = useMutation({
-    mutationFn: (v: { cardId: string; columnId: string; index: number }) => http.post(`/cards/${v.cardId}/move`, { columnId: v.columnId, index: v.index }),
+    mutationFn: (v: { cardId: string; columnId: string; index: number }) => {
+      const baseVersion = data.columns.flatMap((c) => c.cards).find((c) => c.id === v.cardId)?.version;
+      return http.post<{ overwritten: Overwrite[] }>(`/cards/${v.cardId}/move`, { columnId: v.columnId, index: v.index, baseVersion });
+    },
+    onSuccess: (r) => overwriteNotice(r.overwritten, data),
     onSettled: invalidate,
   });
   const moveColumn = useMutation({
@@ -391,6 +396,11 @@ function CardTile({ card, className = '', ...rest }: { card: CardSummary } & HTM
           </span>
         )}
         {card.hasDescription && <AlignLeft size={12} aria-label={t('card.description')} />}
+        {card.attachmentCount > 0 && (
+          <span className="inline-flex items-center gap-1" aria-label={t('attachments.title')}>
+            <Paperclip size={12} /> {card.attachmentCount}
+          </span>
+        )}
         {card.commentCount > 0 && (
           <span className="inline-flex items-center gap-1" aria-label={t('card.comments')}>
             <MessageSquare size={12} /> {card.commentCount}

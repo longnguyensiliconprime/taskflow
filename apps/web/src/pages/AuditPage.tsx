@@ -8,7 +8,7 @@ import { qk, useMembers } from '../lib/queries';
 import type { AuditItem, AuditPage as AuditPageData } from '../lib/types';
 import { useWorkspaceCtx } from './WorkspaceLayout';
 
-const CATEGORIES = ['workspace', 'member', 'invite', 'ownership', 'board', 'column', 'card', 'comment'] as const;
+const CATEGORIES = ['workspace', 'member', 'invite', 'ownership', 'board', 'column', 'card', 'comment', 'attachment', 'webhook'] as const;
 
 interface Filters {
   category: string;
@@ -135,6 +135,13 @@ function AuditDetails({ item, names }: { item: AuditItem; names: Record<string, 
   const parts: string[] = [];
   const subject = m.title ?? m.name ?? m.cardTitle;
   if (subject) parts.push(`“${str(subject)}”`);
+  if (item.action.startsWith('attachment.') && m.filename) parts.push(str(m.filename));
+  if (item.action.startsWith('webhook.') && m.url) parts.push(str(m.url));
+  if (item.action === 'webhook.redelivered' && m.event) parts.push(str(m.event));
+  if (Array.isArray(m.overwritten) && m.overwritten.length) {
+    parts.push(t('audit.overwrote', { names: (m.overwritten as { userId: string }[]).map((o) => person(o.userId)).join(', ') }));
+  }
+  if (m.viaApiToken) parts.push(t('audit.viaApiToken'));
   if (item.action === 'card.moved') parts.push(`${str(m.fromColumn)} → ${str(m.toColumn)}`);
   if (item.action === 'member.role_changed') parts.push(`${person(item.entityId)}: ${t(`roles.${m.from}`)} → ${t(`roles.${m.to}`)}`);
   if (item.action === 'member.removed') parts.push(person(item.entityId));

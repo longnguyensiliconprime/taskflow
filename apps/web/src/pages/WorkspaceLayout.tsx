@@ -18,7 +18,12 @@ export function WorkspaceLayout() {
   const tabs = [
     { to: '', label: t('nav.boards'), end: true },
     { to: 'members', label: t('nav.members') },
-    ...(atLeast(workspace.role, 'ADMIN') ? [{ to: 'audit', label: t('nav.audit') }] : []),
+    ...(atLeast(workspace.role, 'ADMIN')
+      ? [
+          { to: 'audit', label: t('nav.audit') },
+          { to: 'webhooks', label: t('nav.webhooks') },
+        ]
+      : []),
     { to: 'settings', label: t('nav.settings') },
   ];
   return (

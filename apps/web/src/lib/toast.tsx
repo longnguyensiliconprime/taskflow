@@ -1,7 +1,8 @@
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-type Toast = { id: number; kind: 'error' | 'success'; text: string };
+type Kind = 'error' | 'success' | 'info';
+type Toast = { id: number; kind: Kind; text: string };
 let listeners: ((t: Toast[]) => void)[] = [];
 let toasts: Toast[] = [];
 let nextId = 1;
@@ -10,11 +11,11 @@ function emit() {
   for (const l of listeners) l(toasts);
 }
 
-function push(kind: Toast['kind'], text: string) {
+function push(kind: Kind, text: string) {
   const id = nextId++;
   toasts = [...toasts, { id, kind, text }].slice(-4);
   emit();
-  setTimeout(() => dismiss(id), kind === 'error' ? 6000 : 3000);
+  setTimeout(() => dismiss(id), kind === 'success' ? 3000 : 7000);
 }
 
 function dismiss(id: number) {
@@ -22,7 +23,13 @@ function dismiss(id: number) {
   emit();
 }
 
-export const toast = { error: (t: string) => push('error', t), success: (t: string) => push('success', t) };
+export const toast = {
+  error: (t: string) => push('error', t),
+  success: (t: string) => push('success', t),
+  info: (t: string) => push('info', t),
+};
+
+const STYLES: Record<Kind, string> = { error: 'bg-rose-600', success: 'bg-emerald-600', info: 'bg-slate-800' };
 
 export function Toaster() {
   const [items, setItems] = useState<Toast[]>(toasts);
@@ -38,7 +45,8 @@ export function Toaster() {
         <div
           key={t.id}
           role={t.kind === 'error' ? 'alert' : 'status'}
-          className={`pointer-events-auto flex max-w-md items-start gap-3 rounded-lg px-4 py-3 text-sm text-white shadow-lg ${t.kind === 'error' ? 'bg-rose-600' : 'bg-emerald-600'}`}
+          data-testid={`toast-${t.kind}`}
+          className={`pointer-events-auto flex max-w-md items-start gap-3 rounded-lg px-4 py-3 text-sm text-white shadow-lg ${STYLES[t.kind]}`}
         >
           <span className="flex-1">{t.text}</span>
           <button onClick={() => dismiss(t.id)} aria-label="close" className="opacity-80 hover:opacity-100">

@@ -1,19 +1,20 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Archive, ArchiveRestore, Download, Eye, FileText, ImageIcon, Pencil, Trash2, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { Markdown } from '../components/Markdown';
 import { Avatar, Button, Field, Modal, Spinner } from '../components/ui';
-import { http } from '../lib/api';
+import { fetchBlob, http, upload } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dueDateFromInput, dueDateInputValue, errorMessage, relativeTime } from '../lib/format';
 import { qk } from '../lib/queries';
 import { atLeast } from '../lib/roles';
+import { overwriteNotice } from '../lib/realtime';
 import { toast } from '../lib/toast';
-import type { BoardDetail, CardDetail, Comment, Priority } from '../lib/types';
+import type { Attachment, BoardDetail, CardDetail, Comment, Overwrite, Priority } from '../lib/types';
 
 const PRIORITIES: Priority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
 
@@ -54,6 +55,20 @@ function CardBody({ card, board, onClose }: { card: CardDetail; board: BoardDeta
   const canEdit = card.permissions.canEdit;
   const [tab, setTab] = useState<'write' | 'preview'>(card.description ? 'preview' : 'write');
   const { register, handleSubmit, formState, reset, watch } = useForm<CardForm>({ resolver: zodResolver(cardSchema), defaultValues: toForm(card) });
+  // Version the form was loaded from, so the server can tell us whose newer edits a save replaces.
+  const base = useRef(card.version);
+  const [staleBy, setStaleBy] = useState(false);
+  useEffect(() => {
+    if (card.version === base.current) return;
+    if (formState.isDirty) {
+      setStaleBy(true);
+    } else {
+      reset(toForm(card));
+      base.current = card.version;
+      setStaleBy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.version]);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.card(card.id) });
@@ -70,16 +85,26 @@ function CardBody({ card, board, onClose }: { card: CardDetail; board: BoardDeta
         ...(d.assigneeId ? { assigneeId: v.assigneeId || null } : {}),
         ...(d.dueDate ? { dueDate: dueDateFromInput(v.dueDate) } : {}),
         ...(d.priority ? { priority: v.priority } : {}),
-      });
+        baseVersion: base.current,
+      }) as Promise<{ version: number; overwritten: Overwrite[] }>;
     },
-    onSuccess: (_r, v) => {
+    onSuccess: (r, v) => {
       reset(v);
+      base.current = r.version;
+      setStaleBy(false);
       refresh();
-      toast.success(t('common.saved'));
+      if (r.overwritten.length) overwriteNotice(r.overwritten, board);
+      else toast.success(t('common.saved'));
     },
   });
   const move = useMutation({
-    mutationFn: (columnId: string) => http.post(`/cards/${card.id}/move`, { columnId, index: 10_000 }),
+    mutationFn: (columnId: string) =>
+      http.post<{ version: number; overwritten: Overwrite[] }>(`/cards/${card.id}/move`, { columnId, index: 10_000, baseVersion: card.version }),
+    onSuccess: (r) => {
+      // Our own move bumps the version; do not mistake it for someone else's edit.
+      if (base.current === card.version) base.current = r.version;
+      overwriteNotice(r.overwritten, board);
+    },
     onSettled: refresh,
   });
   const archive = useMutation({ mutationFn: () => http.post(`/cards/${card.id}/${card.archivedAt ? 'restore' : 'archive'}`), onSuccess: refresh });
@@ -102,6 +127,22 @@ function CardBody({ card, board, onClose }: { card: CardDetail; board: BoardDeta
               <ArchiveRestore size={14} /> {t('card.restore')}
             </Button>
           )}
+        </div>
+      )}
+      {staleBy && canEdit && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-800" data-testid="stale-banner">
+          {t('realtime.cardChanged')}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              reset(toForm(card));
+              base.current = card.version;
+              setStaleBy(false);
+            }}
+          >
+            {t('realtime.discardMine')}
+          </Button>
         </div>
       )}
       <form onSubmit={handleSubmit((v) => save.mutate(v))} className="grid gap-5 md:grid-cols-[1fr_15rem]">
@@ -201,8 +242,153 @@ function CardBody({ card, board, onClose }: { card: CardDetail; board: BoardDeta
           {card.createdBy && <p className="text-xs text-slate-500">{t('card.createdBy', { name: card.createdBy.name, time: relativeTime(card.createdAt) })}</p>}
         </aside>
       </form>
+      <Attachments card={card} board={board} />
       <Comments card={card} board={board} />
     </div>
+  );
+}
+
+const ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.zip';
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+export function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function saveBlob(a: Attachment) {
+  const blob = await fetchBlob(`/attachments/${a.id}/content`);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = a.filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function Attachments({ card, board }: { card: CardDetail; board: BoardDetail }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [preview, setPreview] = useState<{ a: Attachment; url: string } | null>(null);
+  const canUpload = card.permissions.canEdit;
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.card(card.id) });
+    void qc.invalidateQueries({ queryKey: qk.board(board.board.id) });
+  };
+  const send = useMutation({
+    mutationFn: (files: File[]) => {
+      const form = new FormData();
+      files.forEach((f) => form.append('files', f, f.name));
+      return upload<Attachment[]>(`/cards/${card.id}/attachments`, form);
+    },
+    onSuccess: (r) => {
+      toast.success(t('attachments.uploaded', { count: r.length }));
+      refresh();
+    },
+    onSettled: () => {
+      if (input.current) input.current.value = '';
+    },
+  });
+  const remove = useMutation({ mutationFn: (id: string) => http.del(`/attachments/${id}`), onSuccess: refresh });
+  const open = useMutation({
+    mutationFn: async (a: Attachment) => ({ a, url: URL.createObjectURL(await fetchBlob(`/attachments/${a.id}/content?inline=1`)) }),
+    onSuccess: setPreview,
+  });
+  const download = useMutation({ mutationFn: saveBlob });
+  useEffect(() => () => void (preview && URL.revokeObjectURL(preview.url)), [preview]);
+
+  const pick = (list: FileList | null) => {
+    const files = [...(list ?? [])];
+    if (!files.length) return;
+    const tooBig = files.find((f) => f.size > MAX_FILE_BYTES);
+    if (tooBig) {
+      toast.error(t('errors.FILE_TOO_LARGE_NAMED', { name: tooBig.name }));
+      if (input.current) input.current.value = '';
+      return;
+    }
+    send.mutate(files);
+  };
+
+  return (
+    <section
+      className={`border-t border-slate-100 pt-4 ${dragOver ? 'rounded-md bg-indigo-50 ring-2 ring-indigo-300' : ''}`}
+      onDragOver={(e) => {
+        if (!canUpload || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        if (!canUpload) return;
+        e.preventDefault();
+        setDragOver(false);
+        pick(e.dataTransfer.files);
+      }}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">
+          {t('attachments.title')} ({card.attachments.length})
+        </h3>
+        {canUpload && (
+          <>
+            <input ref={input} type="file" multiple hidden accept={ACCEPT} data-testid="attachment-input" onChange={(e) => pick(e.target.files)} />
+            <Button size="sm" variant="secondary" loading={send.isPending} onClick={() => input.current?.click()}>
+              <Upload size={14} /> {t('attachments.upload')}
+            </Button>
+          </>
+        )}
+      </div>
+      {canUpload && <p className="mb-2 text-xs text-slate-500">{t('attachments.hint')}</p>}
+      {card.attachments.length === 0 ? (
+        <p className="text-sm text-slate-400">{t('attachments.empty')}</p>
+      ) : (
+        <ul className="divide-y divide-slate-100 rounded-md border border-slate-200" data-testid="attachments">
+          {card.attachments.map((a) => (
+            <li key={a.id} className="flex items-center gap-3 px-3 py-2 text-sm" data-testid="attachment">
+              {a.mimeType.startsWith('image/') ? <ImageIcon size={16} className="shrink-0 text-slate-400" /> : <FileText size={16} className="shrink-0 text-slate-400" />}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium" title={a.filename}>
+                  {a.filename}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {formatBytes(a.size)} · {a.uploader?.name ?? '—'} · {relativeTime(a.createdAt)}
+                </p>
+              </div>
+              {a.previewable && (
+                <button className="rounded p-1.5 text-slate-500 hover:bg-slate-100" aria-label={t('attachments.preview')} title={t('attachments.preview')} onClick={() => open.mutate(a)}>
+                  <Eye size={15} />
+                </button>
+              )}
+              <button className="rounded p-1.5 text-slate-500 hover:bg-slate-100" aria-label={t('attachments.download')} title={t('attachments.download')} onClick={() => download.mutate(a)}>
+                <Download size={15} />
+              </button>
+              {a.canDelete && (
+                <button
+                  className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                  aria-label={t('common.delete')}
+                  title={t('common.delete')}
+                  onClick={() => window.confirm(t('attachments.deleteConfirm', { name: a.filename })) && remove.mutate(a.id)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {preview && (
+        <Modal open wide onClose={() => setPreview(null)} title={preview.a.filename}>
+          {preview.a.mimeType === 'application/pdf' ? (
+            <iframe src={preview.url} title={preview.a.filename} className="h-[70vh] w-full rounded border border-slate-200" />
+          ) : (
+            <img src={preview.url} alt={preview.a.filename} className="mx-auto max-h-[70vh] max-w-full object-contain" />
+          )}
+        </Modal>
+      )}
+    </section>
   );
 }
 
