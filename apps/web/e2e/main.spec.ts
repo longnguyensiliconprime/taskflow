@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addCard, center, createWorkspaceAndBoard, drag, register } from './helpers';
+import { addCard, center, createWorkspaceAndBoard, drag, mailLink, register } from './helpers';
 
 test('owner builds a board, invites a viewer, and the audit log traces it', async ({ page, browser }) => {
   await register(page, 'Chủ Nhóm');
@@ -62,11 +62,18 @@ test('owner builds a board, invites a viewer, and the audit log traces it', asyn
   await expect(viewer).toHaveURL(/\/login\?next=/);
   await viewer.getByRole('link', { name: 'Đăng ký' }).click();
   await viewer.getByLabel('Tên hiển thị').fill('Người Xem');
-  await viewer.getByLabel('Email').fill(`viewer-${Date.now()}@e2e.test`);
+  const viewerEmail = `viewer-${Date.now()}@e2e.test`;
+  await viewer.getByLabel('Email').fill(viewerEmail);
   await viewer.getByLabel('Mật khẩu', { exact: true }).fill('Password123');
   await viewer.getByLabel('Nhập lại mật khẩu').fill('Password123');
   await viewer.getByRole('button', { name: 'Đăng ký' }).click();
   await expect(viewer.getByText('Nhóm E2E')).toBeVisible();
+  // Unverified accounts cannot join yet.
+  await viewer.getByRole('button', { name: 'Tham gia' }).click();
+  await expect(viewer.getByText('Bạn cần xác thực email trước khi làm việc này.')).toBeVisible();
+  await viewer.goto(await mailLink(viewerEmail, '/verify-email'));
+  await expect(viewer.getByText('Email đã được xác thực.', { exact: false })).toBeVisible();
+  await viewer.goto(new URL(link).pathname);
   await viewer.getByRole('button', { name: 'Tham gia' }).click();
   await expect(viewer.getByRole('heading', { name: 'Nhóm E2E' })).toBeVisible();
   await expect(viewer.getByRole('button', { name: 'Tạo board' })).toHaveCount(0);

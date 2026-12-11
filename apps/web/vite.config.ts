@@ -2,7 +2,8 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-const apiProxy = { '/api': { target: 'http://localhost:3000', xfwd: true } };
+// ws: true forwards the Socket.IO upgrade on /api/socket.io.
+const apiProxy = { '/api': { target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000', xfwd: true, ws: true } };
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

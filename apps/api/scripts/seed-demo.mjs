@@ -1,5 +1,7 @@
 // Tạo dữ liệu demo qua API đang chạy: 4 tài khoản (Owner/Admin/Member/Viewer) trong một workspace có board mẫu.
 // Chạy lại an toàn: tài khoản đã có thì đăng nhập, workspace đã có thì bỏ qua.
+import { PrismaClient } from '@prisma/client';
+
 const API = process.env.API_URL ?? 'http://localhost:3000/api';
 const PASSWORD = process.env.DEMO_PASSWORD ?? 'TaskFlow@2026';
 const WS_NAME = 'TaskFlow Demo';
@@ -32,12 +34,22 @@ async function call(method, path, body, token, attempt = 0) {
   return data;
 }
 
+const login = async (p) => (await call('POST', '/auth/login', { email: p.email, password: PASSWORD })).accessToken;
+
 async function signIn(p) {
   try {
-    return (await call('POST', '/auth/login', { email: p.email, password: PASSWORD })).accessToken;
+    return await login(p);
   } catch (e) {
     if (e.status !== 401) throw e;
-    return (await call('POST', '/auth/register', { email: p.email, name: p.name, password: PASSWORD, locale: 'vi' })).accessToken;
+    await call('POST', '/auth/register', { email: p.email, name: p.name, password: PASSWORD, locale: 'vi' });
+    // Demo accounts skip the email link: mark them verified directly so they can create workspaces and accept invites.
+    const prisma = new PrismaClient();
+    try {
+      await prisma.user.updateMany({ where: { email: p.email, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
+    } finally {
+      await prisma.$disconnect();
+    }
+    return login(p);
   }
 }
 

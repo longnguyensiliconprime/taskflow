@@ -3,5 +3,5 @@ import { join } from 'node:path';
 import './env';
 
 export default function globalSetup() {
-  execSync('npx prisma migrate deploy', { cwd: join(__dirname, '..'), env: process.env, stdio: 'pipe' });
+  execSync('node scripts/ensure-db.mjs && npx prisma migrate deploy', { cwd: join(__dirname, '..'), env: process.env, stdio: 'pipe' });
 }
