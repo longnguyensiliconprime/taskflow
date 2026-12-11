@@ -1,4 +1,4 @@
-import { Harness, type TestUser } from './helpers';
+import { Harness, PASSWORD, type TestUser } from './helpers';
 
 describe('Personal API tokens', () => {
   let h: Harness;
@@ -106,6 +106,36 @@ describe('Personal API tokens', () => {
 
     const events = await h.as(t.member).get('/api/me/security-events').expect(200);
     expect(events.body.map((e: { action: string }) => e.action)).toEqual(expect.arrayContaining(['token.created', 'token.revoked']));
+  });
+
+  it('tokens cannot reach high-impact workspace routes or security history', async () => {
+    const tok = await createToken(t.owner, 'WRITE');
+    const as = h.as({ token: tok.token });
+    for (const r of [
+      await as.get(`/api/workspaces/${t.wsId}/webhooks`),
+      await as.post(`/api/workspaces/${t.wsId}/webhooks`, { url: 'https://example.com/hook', events: ['card.created'] }),
+      await as.get('/api/webhook-events'),
+      await as.del(`/api/workspaces/${t.wsId}`, { confirmName: 'x' }),
+      await as.post(`/api/workspaces/${t.wsId}/transfer-ownership`, { userId: t.admin.id }),
+      await as.get('/api/me/security-events'),
+    ]) {
+      expect([r.status, r.body.code]).toEqual([403, 'API_TOKEN_NOT_ALLOWED']);
+    }
+  });
+
+  it('changing or resetting the password revokes every API token', async () => {
+    const u = await h.user('Rotator');
+    await h.join(t.wsId, t.owner, u, 'MEMBER');
+    const a = await createToken(u, 'WRITE');
+    await h.as(u).post('/api/me/password', { currentPassword: PASSWORD, newPassword: 'changed-pass-1' }).expect(200);
+    expect((await h.as({ token: a.token }).get('/api/workspaces').expect(401)).body.code).toBe('INVALID_API_TOKEN');
+
+    const fresh = await h.login({ email: u.email }, 'changed-pass-1');
+    const b = await createToken({ ...u, token: fresh.token }, 'READ');
+    await h.http().post('/api/auth/forgot-password').send({ email: u.email }).expect(204);
+    await h.http().post('/api/auth/reset-password').send({ token: h.mailToken(u.email, '/reset-password'), newPassword: 'reset-pass-123' }).expect(204);
+    await h.as({ token: b.token }).get('/api/workspaces').expect(401);
+    expect(await h.prisma.apiToken.count({ where: { userId: u.id, revokedAt: null } })).toBe(0);
   });
 
   it('validates name, scope and expiry', async () => {

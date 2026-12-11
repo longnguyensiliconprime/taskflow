@@ -61,6 +61,7 @@ export class MeController {
     return this.auth.resendVerification(ctx);
   }
 
+  @NoApiToken()
   @Get('security-events')
   securityEvents(@Ctx() ctx: ReqCtx) {
     return this.audit.securityEvents(ctx.userId);

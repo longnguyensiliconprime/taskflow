@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Ctx, RequireVerified, type ReqCtx } from '../common/context';
+import { Ctx, NoApiToken, RequireVerified, type ReqCtx } from '../common/context';
 import { InvitesService } from './invites.service';
 import {
   ChangeRoleDto,
@@ -43,6 +43,7 @@ export class WorkspacesController {
   }
 
   /** Owner only; body must repeat the workspace name. */
+  @NoApiToken()
   @HttpCode(204)
   @Delete(':wsId')
   remove(@Ctx() ctx: ReqCtx, @Param('wsId') wsId: string, @Body() dto: DeleteWorkspaceDto) {
@@ -71,6 +72,7 @@ export class WorkspacesController {
     return this.workspaces.leave(ctx, wsId);
   }
 
+  @NoApiToken()
   @HttpCode(200)
   @Post(':wsId/transfer-ownership')
   transfer(@Ctx() ctx: ReqCtx, @Param('wsId') wsId: string, @Body() dto: TransferOwnershipDto) {

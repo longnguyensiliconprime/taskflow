@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import { Ctx, Trim, type ReqCtx } from '../common/context';
+import { Ctx, NoApiToken, Trim, type ReqCtx } from '../common/context';
 import { WEBHOOK_EVENTS, WebhooksService } from './webhooks.service';
 
 export class CreateWebhookDto {
@@ -46,6 +46,8 @@ export class CursorQuery {
 
 @ApiTags('webhooks')
 @ApiBearerAuth()
+// A leaked token must not be able to set up a channel that keeps leaking events after it is revoked.
+@NoApiToken()
 @Controller()
 export class WebhooksController {
   constructor(private readonly webhooks: WebhooksService) {}

@@ -87,9 +87,11 @@ export class AuthService implements OnModuleInit {
     const user = await this.prisma.user.findUnique({ where: { email } });
     const actor = { ...client, userId: user?.id ?? null };
 
-    if (user?.lockedUntil && user.lockedUntil > new Date()) {
+    if (user && !(await this.claimAttempt(user.id))) {
+      const row = await this.prisma.user.findUnique({ where: { id: user.id }, select: { lockedUntil: true } });
+      const until = row?.lockedUntil && row.lockedUntil > new Date() ? row.lockedUntil : new Date(Date.now() + config.lockout().lockMinutes * 60_000);
       await this.audit.log({ action: 'auth.login_blocked', entityType: 'user', entityId: user.id }, actor);
-      throw Errors.locked('ACCOUNT_LOCKED', { retryAfter: Math.ceil((user.lockedUntil.getTime() - Date.now()) / 1000) });
+      throw Errors.locked('ACCOUNT_LOCKED', { retryAfter: Math.ceil((until.getTime() - Date.now()) / 1000) });
     }
 
     const ok = await argon2.verify(user?.passwordHash ?? this.dummyHash, dto.password).catch(() => false);
@@ -98,21 +100,32 @@ export class AuthService implements OnModuleInit {
       if (user) await this.recordFailure(user, client);
       throw Errors.unauthorized('INVALID_CREDENTIALS');
     }
-    if (user.failedLoginCount > 0 || user.lockedUntil) {
-      await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
-    }
+    await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
     return this.startSession(user, client);
   }
 
-  /** Counts consecutive failures atomically; the attempt that reaches the limit locks the account. */
+  /**
+   * Reserves one password attempt before the (slow) hash check. Each step is a
+   * single conditional UPDATE, so concurrent guesses cannot exceed the limit:
+   * Postgres re-evaluates the WHERE clause after waiting on the row lock.
+   */
+  private async claimAttempt(userId: string) {
+    const { maxAttempts } = config.lockout();
+    await this.prisma.user.updateMany({ where: { id: userId, lockedUntil: { lte: new Date() } }, data: { lockedUntil: null, failedLoginCount: 0 } });
+    const claimed = await this.prisma.user.updateMany({
+      where: { id: userId, lockedUntil: null, failedLoginCount: { lt: maxAttempts } },
+      data: { failedLoginCount: { increment: 1 } },
+    });
+    return claimed.count === 1;
+  }
+
+  /** The attempt was already counted by claimAttempt; the one that reached the limit locks the account. */
   private async recordFailure(user: User, client: ClientInfo) {
     const { maxAttempts, lockMinutes } = config.lockout();
-    const updated = await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: { increment: 1 } } });
-    if (updated.failedLoginCount < maxAttempts) return;
     const lockedUntil = new Date(Date.now() + lockMinutes * 60_000);
     const locked = await this.prisma.user.updateMany({
-      where: { id: user.id, failedLoginCount: { gte: maxAttempts } },
-      data: { lockedUntil, failedLoginCount: 0 },
+      where: { id: user.id, lockedUntil: null, failedLoginCount: { gte: maxAttempts } },
+      data: { lockedUntil },
     });
     if (locked.count === 0) return;
     await this.audit.log(
@@ -233,12 +246,14 @@ export class AuthService implements OnModuleInit {
         where: { userId: user.id, revokedAt: null, id: { not: ctx.sessionId } },
         data: { revokedAt: new Date() },
       });
+      // A token minted from a hijacked session must not outlive the password change.
+      const tokens = await tx.apiToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.audit.log(
-        { action: 'auth.password_changed', entityType: 'user', entityId: user.id, metadata: { revokedSessions: revoked.count } },
+        { action: 'auth.password_changed', entityType: 'user', entityId: user.id, metadata: { revokedSessions: revoked.count, revokedTokens: tokens.count } },
         ctx,
         tx,
       );
-      return { revokedSessions: revoked.count };
+      return { revokedSessions: revoked.count, revokedTokens: tokens.count };
     });
     await this.sessionsRevoked(user.id, { exceptSessionId: ctx.sessionId });
     return result;
@@ -291,7 +306,7 @@ export class AuthService implements OnModuleInit {
 
   private async sendVerification(user: User) {
     const token = await this.issueEmailToken(user.id, 'VERIFY_EMAIL');
-    await this.mail.send(verifyEmailMail(user.email, user.name, user.locale, `${config.appUrl()}/verify-email?token=${token}`));
+    await this.mail.send(verifyEmailMail(user.email, user.locale, `${config.appUrl()}/verify-email?token=${token}`));
   }
 
   /**
@@ -330,6 +345,9 @@ export class AuthService implements OnModuleInit {
   async forgotPassword(emailRaw: string, client: ClientInfo) {
     const user = await this.prisma.user.findUnique({ where: { email: emailRaw.toLowerCase() } });
     if (!user) return;
+    // Silent per-account cooldown: stops inbox flooding and repeated invalidation of a link the owner is about to use.
+    const last = await this.prisma.emailToken.findFirst({ where: { userId: user.id, type: 'RESET_PASSWORD' }, orderBy: { createdAt: 'desc' } });
+    if (last && Date.now() - last.createdAt.getTime() < RESEND_COOLDOWN_MS) return;
     const token = await this.issueEmailToken(user.id, 'RESET_PASSWORD');
     await this.audit.log({ action: 'auth.password_reset_requested', entityType: 'user', entityId: user.id }, { ...client, userId: user.id });
     await this.mail.send(resetPasswordMail(user.email, user.name, user.locale, `${config.appUrl()}/reset-password?token=${token}`));
@@ -346,9 +364,10 @@ export class AuthService implements OnModuleInit {
         data: { passwordHash, failedLoginCount: 0, lockedUntil: null, emailVerifiedAt: user.emailVerifiedAt ?? new Date() },
       });
       const revoked = await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      const tokens = await tx.apiToken.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.emailToken.updateMany({ where: { userId: user.id, type: 'RESET_PASSWORD', usedAt: null }, data: { usedAt: new Date() } });
       await this.audit.log(
-        { action: 'auth.password_reset', entityType: 'user', entityId: user.id, metadata: { revokedSessions: revoked.count } },
+        { action: 'auth.password_reset', entityType: 'user', entityId: user.id, metadata: { revokedSessions: revoked.count, revokedTokens: tokens.count } },
         { ...client, userId: user.id },
         tx,
       );

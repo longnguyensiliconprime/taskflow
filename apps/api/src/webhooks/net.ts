@@ -87,6 +87,9 @@ export function postJson(url: string, body: string, headers: Record<string, stri
         cb(null, list[0].address, list[0].family);
       });
     };
+    // Node skips `lookup` for literal IPs, so check those here (covers URLs saved while private targets were allowed).
+    const literal = u.hostname.replace(/^\[|\]$/g, '');
+    if (!opts.allowPrivate && isIP(literal) && isBlockedAddress(literal)) return done(null, 'destination address not allowed');
     const lib = u.protocol === 'https:' ? https : http;
     const req = lib.request(
       u,
@@ -102,6 +105,9 @@ export function postJson(url: string, body: string, headers: Record<string, stri
         res.on('error', () => done(res.statusCode ?? null, null));
       },
     );
+    // `timeout` above only fires on idle sockets; this caps the whole exchange so a trickling endpoint cannot hold a worker.
+    const deadline = setTimeout(() => req.destroy(new Error('timeout')), opts.timeoutMs);
+    req.on('close', () => clearTimeout(deadline));
     req.on('timeout', () => req.destroy(new Error('timeout')));
     req.on('error', (e) => done(null, e.message.slice(0, 300)));
     req.end(body);

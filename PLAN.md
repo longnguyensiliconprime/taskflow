@@ -81,7 +81,7 @@ Ký hiệu: ✓ được phép · ✗ bị từ chối (403) · 404 khi không p
 | Tạo token cho chính mình | ✓ | ✓ | ✓ | ✓ (chỉ đọc nếu không là Member trở lên ở workspace nào) | — |
 | Xem danh sách, thu hồi token của mình | ✓ | ✓ | ✓ | ✓ | 404 với token của người khác |
 | Quyền khi gọi API | min(phạm vi token, vai trò hiện tại trong workspace). Token chỉ đọc chỉ gọi được GET. | | | | |
-| Dùng token cho `/me` (sửa hồ sơ), `/me/password`, `/me/sessions*`, `/me/tokens*`, `/me/verify-email/*` | ✗ (403 `API_TOKEN_NOT_ALLOWED`); socket từ chối kết nối | | | | |
+| Dùng token cho `/me` (sửa hồ sơ), `/me/password`, `/me/sessions*`, `/me/tokens*`, `/me/verify-email/*`, `/me/security-events`, mọi route webhook, xóa workspace, chuyển Owner | ✗ (403 `API_TOKEN_NOT_ALLOWED`); socket từ chối kết nối | | | | |
 
 ### Tài khoản
 
@@ -108,3 +108,20 @@ Ký hiệu: ✓ được phép · ✗ bị từ chối (403) · 404 khi không p
 | 11 | Email chứa link độc hoặc header injection | Link dựng từ `APP_URL` cấu hình phía server, không lấy từ header request; Nodemailer tự xử lý header. |
 | 12 | XSS từ tên tệp hoặc dữ liệu sự kiện | React tự escape; không render HTML thô. |
 | 13 | Dữ liệu cũ đè dữ liệu mới khi sửa đồng thời | `version` và `editMeta` trên thẻ; board vẫn bị khóa dòng khi sắp xếp; người dùng được báo khi bị ghi đè. |
+
+## Kết quả tự review bảo mật (sau khi làm xong)
+
+Review toàn bộ thay đổi vòng 2 (backend + frontend). Không có lỗi mức nghiêm trọng/cao. Đã sửa:
+
+| # | Mức | Vấn đề | Cách sửa | Test |
+| --- | --- | --- | --- | --- |
+| 1 | Trung bình | API token sống sót sau khi đặt lại / đổi mật khẩu, nên kẻ chiếm phiên có thể giữ quyền truy cập | Đặt lại và đổi mật khẩu thu hồi mọi API token | `tokens.spec`: token trả 401 sau đổi / đặt lại mật khẩu |
+| 2 | Trung bình | Khóa đăng nhập bị vượt bằng request song song (kiểm khóa trước khi băm mật khẩu) | Giữ chỗ lượt thử bằng UPDATE có điều kiện trước khi kiểm mật khẩu | `account.spec`: 12 request song song chỉ được 5 lượt thử |
+| 3 | Trung bình | Endpoint webhook trả dữ liệu nhỏ giọt giữ worker vô thời hạn (timeout chỉ là idle) | Hạn chót tổng 5 giây cho cả request | `webhooks.spec`: server nhỏ giọt bị cắt đúng hạn |
+| 4 | Thấp–TB | Multer ghi tệp ra đĩa trước khi kiểm quyền thẻ | Guard kiểm quyền sửa thẻ chạy trước Multer; giới hạn 30 lần tải lên/phút | `attachments.spec`: người ngoài / Viewer tải lên không tạo tệp tạm |
+| 5 | Thấp | API token dùng được cho webhook, xóa workspace, chuyển Owner, lịch sử bảo mật | Thêm `NoApiToken` cho các route đó | `tokens.spec`, `webhooks.spec` |
+| 6 | Thấp | Quên mật khẩu có thể spam email và liên tục hủy link của chủ tài khoản | Cooldown 60 giây mỗi tài khoản, im lặng (vẫn 204) | `account.spec` |
+| 7 | Thấp | URL webhook là IP thô chỉ được kiểm khi lưu (Node bỏ qua `lookup` với IP) | Kiểm lại IP thô ngay lúc gửi | `webhooks.spec` |
+| 8 | Thấp | Tên hiển thị do người đăng ký tự đặt xuất hiện trong email xác thực gửi tới địa chỉ bất kỳ | Bỏ tên khỏi email xác thực | — |
+
+Rủi ro còn lại, chấp nhận: kẻ biết email có thể cố tình nhập sai để khóa tạm tài khoản người khác (tối đa 15 phút mỗi lần, đặt lại mật khẩu sẽ mở khóa); tạo API token không đòi nhập lại mật khẩu (giảm nhẹ bằng việc thu hồi token khi đổi / đặt lại mật khẩu và ghi audit).

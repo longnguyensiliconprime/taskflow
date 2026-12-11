@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   CallHandler,
+  CanActivate,
   Controller,
   Delete,
   ExecutionContext,
@@ -16,17 +17,20 @@ import {
   Res,
   StreamableFile,
   UploadedFiles,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { catchError, throwError } from 'rxjs';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { Throttle } from '@nestjs/throttler';
+import { AccessService } from '../access/access.service';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { diskStorage } from 'multer';
 import { config } from '../common/config';
-import { Ctx, type ReqCtx } from '../common/context';
+import { Ctx, type AuthUser, type ReqCtx } from '../common/context';
 import { Errors } from '../common/errors';
 import { AttachmentsService } from './attachments.service';
 import { PREVIEWABLE } from './file-types';
@@ -57,6 +61,19 @@ class UploadErrorsInterceptor implements NestInterceptor {
   }
 }
 
+/** Runs before Multer, so users who cannot edit the card never get bytes written to disk. */
+@Injectable()
+class CanEditCardGuard implements CanActivate {
+  constructor(private readonly access: AccessService) {}
+  async canActivate(ctx: ExecutionContext) {
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const user = req.user as AuthUser | undefined;
+    if (!user) return false;
+    await this.access.card(user.userId, String(req.params.cardId), 'edit');
+    return true;
+  }
+}
+
 /** RFC 6266 / 5987 header with an ASCII fallback, so non-ASCII names survive and quotes cannot break out. */
 function contentDisposition(type: 'inline' | 'attachment', name: string) {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
@@ -76,6 +93,8 @@ export class AttachmentsController {
 
   @ApiConsumes('multipart/form-data')
   @Post('cards/:cardId/attachments')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @UseGuards(CanEditCardGuard)
   @UseInterceptors(
     UploadErrorsInterceptor,
     FilesInterceptor('files', config.maxFilesPerUpload(), {

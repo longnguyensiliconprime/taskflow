@@ -16,10 +16,11 @@ function layout(title: string, paragraphs: string[], action?: { label: string; u
 type Locale = 'vi' | 'en';
 const loc = (l: string): Locale => (l === 'en' ? 'en' : 'vi');
 
-export function verifyEmailMail(to: string, name: string, locale: string, url: string): MailMessage {
+// No display name here: the address is unproven, so the sender could use the name to put arbitrary text in our email.
+export function verifyEmailMail(to: string, locale: string, url: string): MailMessage {
   const t = {
-    vi: { s: 'Xác thực email TaskFlow', p: [`Chào ${name},`, 'Bấm nút bên dưới để xác thực email. Link có hiệu lực trong 24 giờ.'], a: 'Xác thực email' },
-    en: { s: 'Verify your TaskFlow email', p: [`Hi ${name},`, 'Click the button below to verify your email. The link expires in 24 hours.'], a: 'Verify email' },
+    vi: { s: 'Xác thực email TaskFlow', p: ['Chào bạn,', 'Bấm nút bên dưới để xác thực email. Link có hiệu lực trong 24 giờ.'], a: 'Xác thực email' },
+    en: { s: 'Verify your TaskFlow email', p: ['Hi,', 'Click the button below to verify your email. The link expires in 24 hours.'], a: 'Verify email' },
   }[loc(locale)];
   return { to, subject: t.s, ...layout(t.s, t.p, { label: t.a, url }) };
 }

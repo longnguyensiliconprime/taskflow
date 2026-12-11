@@ -112,15 +112,35 @@ describe('Account recovery & protection', () => {
       const u = await h.user('Twice');
       await h.http().post('/api/auth/forgot-password').send({ email: u.email }).expect(204);
       const old = h.mailToken(u.email, '/reset-password');
+      await h.prisma.emailToken.updateMany({ where: { userId: u.id }, data: { createdAt: new Date(Date.now() - 120_000) } });
       await h.http().post('/api/auth/forgot-password').send({ email: u.email }).expect(204);
       const fresh = h.mailToken(u.email, '/reset-password');
       await h.http().post('/api/auth/reset-password').send({ token: old, newPassword: 'whatever-123' }).expect(400);
       await h.prisma.emailToken.updateMany({ where: { userId: u.id, usedAt: null }, data: { expiresAt: new Date(Date.now() - 1) } });
       await h.http().post('/api/auth/reset-password').send({ token: fresh, newPassword: 'whatever-123' }).expect(400);
     });
+    it('repeated requests within the cooldown send nothing and keep the first link valid', async () => {
+      const u = await h.user('Flooded');
+      await h.http().post('/api/auth/forgot-password').send({ email: u.email }).expect(204);
+      const first = h.mailToken(u.email, '/reset-password');
+      const sent = h.mail().outbox.filter((m) => m.to === u.email).length;
+      for (let i = 0; i < 3; i++) await h.http().post('/api/auth/forgot-password').send({ email: u.email }).expect(204);
+      expect(h.mail().outbox.filter((m) => m.to === u.email)).toHaveLength(sent);
+      await h.http().post('/api/auth/reset-password').send({ token: first, newPassword: 'still-valid-1' }).expect(204);
+    });
   });
 
   describe('login lockout', () => {
+    it('concurrent guesses cannot exceed the attempt limit', async () => {
+      const u = await h.user('Raced');
+      const results = await Promise.all(
+        Array.from({ length: 12 }, () => h.http().post('/api/auth/login').send({ email: u.email, password: 'wrong-pass' })),
+      );
+      const statuses = results.map((r) => r.status);
+      expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+      expect(statuses.filter((s) => s === 423)).toHaveLength(7);
+      await h.http().post('/api/auth/login').send({ email: u.email, password: PASSWORD }).expect(423);
+    });
     it('locks after repeated failures, notifies, and unlocks after the window', async () => {
       const u = await h.user('Target');
       for (let i = 0; i < 4; i++) await h.http().post('/api/auth/login').send({ email: u.email, password: 'wrong-pass' }).expect(401);

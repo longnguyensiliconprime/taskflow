@@ -124,12 +124,13 @@ describe('Webhooks', () => {
     expect([rd.status, rd.body.code]).toEqual([404, 'DELIVERY_NOT_FOUND']);
     await h.http().get(`/api/workspaces/${t.wsId}/webhooks`).expect(401);
 
-    // API tokens cannot exceed the role either.
-    const tok = (await h.as(t.member).post('/api/me/tokens', { name: 'w', scope: 'WRITE', expiresInDays: 1 }).expect(201)).body.token;
-    await h.as({ token: tok }).get(`/api/workspaces/${t.wsId}/webhooks`).expect(403);
-    const atok = (await h.as(t.admin).post('/api/me/tokens', { name: 'r', scope: 'READ', expiresInDays: 1 }).expect(201)).body.token;
-    await h.as({ token: atok }).get(`/api/workspaces/${t.wsId}/webhooks`).expect(200);
-    await h.as({ token: atok }).post(`/api/webhooks/${w.id}/ping`).expect(403);
+    // API tokens cannot manage webhooks at all, whatever the role.
+    for (const u of [t.member, t.admin]) {
+      const tok = (await h.as(u).post('/api/me/tokens', { name: 'w', scope: 'WRITE', expiresInDays: 1 }).expect(201)).body.token;
+      const list = await h.as({ token: tok }).get(`/api/workspaces/${t.wsId}/webhooks`).expect(403);
+      expect(list.body.code).toBe('API_TOKEN_NOT_ALLOWED');
+      await h.as({ token: tok }).post(`/api/webhooks/${w.id}/ping`).expect(403);
+    }
 
     // Ex-admins lose access immediately.
     await h.as(t.owner).patch(`/api/workspaces/${t.wsId}/members/${t.admin.id}`, { role: 'MEMBER' }).expect(200);
@@ -246,6 +247,26 @@ describe('Webhooks', () => {
     await h.as(t.admin).del(`/api/webhooks/${w.id}`).expect(204);
   });
 
+  it('gives up on endpoints that trickle a response past the deadline', async () => {
+    const sockets = new Set<import('node:net').Socket>();
+    const slow = createServer((_req, res) => {
+      res.writeHead(200);
+      const timer = setInterval(() => res.write('.'), 50);
+      res.on('close', () => clearInterval(timer));
+    });
+    slow.on('connection', (s) => sockets.add(s));
+    await new Promise<void>((r) => slow.listen(0, '127.0.0.1', r));
+    try {
+      const started = Date.now();
+      const res = await postJson(`http://127.0.0.1:${(slow.address() as AddressInfo).port}/`, '{}', {}, { timeoutMs: 300, allowPrivate: true });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(res.durationMs).toBeLessThan(2000);
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise((r) => slow.close(r));
+    }
+  });
+
   describe('SSRF protection (private destinations not allowed)', () => {
     beforeAll(() => (process.env.WEBHOOK_ALLOW_PRIVATE = 'false'));
     afterAll(() => (process.env.WEBHOOK_ALLOW_PRIVATE = 'true'));
@@ -289,6 +310,13 @@ describe('Webhooks', () => {
       expect(ping.body.error).toContain('not allowed');
       expect(rx.received).toHaveLength(0);
       await h.as(t.admin).del(`/api/webhooks/${w.id}`).expect(204);
+    });
+
+    it('checks literal IP destinations again at send time', async () => {
+      const res = await postJson(rx.url, '{}', {}, { timeoutMs: 2000, allowPrivate: false });
+      expect(res.status).toBeNull();
+      expect(res.error).toContain('not allowed');
+      expect(rx.received).toHaveLength(0);
     });
 
     it('classifies addresses', () => {

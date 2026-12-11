@@ -86,6 +86,12 @@ describe('Attachments', () => {
     const o = await h.as(t.outsider).get(`/api/cards/${cardId}/attachments`).expect(404);
     expect(o.body.code).toBe('CARD_NOT_FOUND');
     await upload(t.outsider, cardId, [[PNG, 'a.png']]).expect(404);
+    // The permission check runs before Multer, so a rejected upload never touches the disk.
+    const tmp = `${config.uploadDir()}/.tmp`;
+    await rm(tmp, { recursive: true, force: true });
+    await upload(t.outsider, cardId, [[Buffer.alloc(2 * 1024 * 1024), 'big.txt']]).expect(404);
+    await upload(t.viewer, cardId, [[Buffer.alloc(2 * 1024 * 1024), 'big.txt']]).expect(403);
+    expect(existsSync(tmp)).toBe(false);
     const dl = await download(t.outsider, a.id).expect(404);
     expect(JSON.parse(dl.body.toString()).code).toBe('ATTACHMENT_NOT_FOUND');
     const del = await h.as(t.outsider).del(`/api/attachments/${a.id}`).expect(404);
